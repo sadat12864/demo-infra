@@ -1,0 +1,137 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Security resources for the Enterprise EKS POC
+
+Parameters:
+  Environment:
+    Type: String
+    Default: dev
+    AllowedValues:
+      - dev
+      - prod
+  NetworkStackName:
+    Type: String
+    Default: network
+    Description: Name of the network CloudFormation stack
+
+Resources:
+
+  #################################################
+  # IAM Role for EKS Control Plane
+  #################################################
+
+  EKSClusterRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${Environment}-eks-cluster-role"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: eks.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonEKSClusterPolicy
+
+  #################################################
+  # IAM Role for Worker Nodes
+  #################################################
+
+  EKSNodeRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${Environment}-eks-node-role"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ec2.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonEKSWorkerNodePolicy
+        - arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryReadOnly
+        - arn:aws:iam::aws:policy/AmazonEKS_CNI_Policy
+
+  #################################################
+  # Cluster Security Group
+  #################################################
+
+  ClusterSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: EKS Cluster Security Group
+      VpcId:
+        Fn::ImportValue:
+          Fn::Sub: "${NetworkStackName}-VpcId"
+      SecurityGroupEgress:
+        - IpProtocol: -1
+          CidrIp: 0.0.0.0/0
+      Tags:
+        - Key: Name
+          Value: !Sub "${Environment}-eks-cluster-sg"
+
+  #################################################
+  # Worker Node Security Group
+  #################################################
+
+  NodeSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: EKS Worker Node Security Group
+      VpcId:
+        Fn::ImportValue:
+          Fn::Sub: "${NetworkStackName}-VpcId"
+      SecurityGroupEgress:
+        - IpProtocol: -1
+          CidrIp: 0.0.0.0/0
+      Tags:
+        - Key: Name
+          Value: !Sub "${Environment}-eks-node-sg"
+
+  NodeToNodeIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref NodeSecurityGroup
+      IpProtocol: -1
+      SourceSecurityGroupId: !Ref NodeSecurityGroup
+      
+  ClusterToNodeIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+        GroupId: !Ref NodeSecurityGroup
+        IpProtocol: -1
+        SourceSecurityGroupId: !Ref ClusterSecurityGroup
+
+  NodeToClusterIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+        GroupId: !Ref ClusterSecurityGroup
+        IpProtocol: -1
+        SourceSecurityGroupId: !Ref NodeSecurityGroup
+
+Outputs:
+
+  ClusterRoleArn:
+    Description: EKS Cluster IAM Role ARN
+    Value: !GetAtt EKSClusterRole.Arn
+    Export:
+      Name: !Sub "${AWS::StackName}-ClusterRoleArn"
+
+  NodeRoleArn:
+    Description: EKS Node IAM Role ARN
+    Value: !GetAtt EKSNodeRole.Arn
+    Export:
+      Name: !Sub "${AWS::StackName}-NodeRoleArn"
+
+  ClusterSecurityGroupId:
+    Description: Cluster Security Group
+    Value: !Ref ClusterSecurityGroup
+    Export:
+      Name: !Sub "${AWS::StackName}-ClusterSecurityGroupId"
+
+  NodeSecurityGroupId:
+    Description: Worker Node Security Group
+    Value: !Ref NodeSecurityGroup
+    Export:
+      Name: !Sub "${AWS::StackName}-NodeSecurityGroupId"
